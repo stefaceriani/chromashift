@@ -308,180 +308,6 @@
   const COMMUNITY_INDEX       = COMMUNITY_BASE + "/index.json";
 
 
-  // ===========================================================
-  // CLOUD SYNC
-  // ===========================================================
-
-  const KEY_CLOUD_SESSION = "cs4_cloud_session";
-  const KEY_CLOUD_EMAIL_OLD = "cs4_cloud_email";
-  const KEY_CLOUD_HASH_OLD  = "cs4_cloud_hash";
-  const CLOUD_CONFIG_URL = "https://chromashift.qzz.io/api/config";
-
-  Spicetify.LocalStorage.remove(KEY_CLOUD_EMAIL_OLD);
-  Spicetify.LocalStorage.remove(KEY_CLOUD_HASH_OLD);
-
-  let _cloudCfg = null;
-  async function cloudConfig() {
-    if (_cloudCfg) return _cloudCfg;
-    const r = await fetch(CLOUD_CONFIG_URL);
-    if (!r.ok) throw new Error("config");
-    const c = await r.json();
-    if (!c || !c.url || !c.key) throw new Error("config");
-    _cloudCfg = c;
-    return c;
-  }
-
-  function cloudHeaders(cfg, token) {
-    const h = { "apikey": cfg.key, "Content-Type": "application/json" };
-    const bearer = token || (String(cfg.key).startsWith("eyJ") ? cfg.key : null);
-    if (bearer) h["Authorization"] = "Bearer " + bearer;
-    return h;
-  }
-
-  function cloudGetCreds() {
-    try {
-      const s = JSON.parse(Spicetify.LocalStorage.get(KEY_CLOUD_SESSION) || "null");
-      return (s && s.email && s.refresh_token) ? s : null;
-    } catch (_) { return null; }
-  }
-
-  function cloudSaveCreds(session) { Spicetify.LocalStorage.set(KEY_CLOUD_SESSION, JSON.stringify(session)); }
-
-  function cloudUpdateCreds(session) { if (cloudGetCreds()) cloudSaveCreds(session); }
-
-  function cloudClearCreds() {
-    const s = cloudGetCreds();
-    Spicetify.LocalStorage.remove(KEY_CLOUD_SESSION);
-    if (s && s.access_token) {
-      cloudConfig()
-        .then(cfg => fetch(cfg.url + "/auth/v1/logout?scope=local", { method: "POST", headers: cloudHeaders(cfg, s.access_token) }))
-        .catch(() => {});
-    }
-  }
-
-  function cloudSessionFrom(d, email) {
-    return {
-      email: String((d.user && d.user.email) || email).toLowerCase(),
-      access_token: d.access_token,
-      refresh_token: d.refresh_token,
-      expires_at: d.expires_at || (Math.floor(Date.now() / 1000) + (d.expires_in || 3600)),
-    };
-  }
-
-  let _cloudRefreshing = null;
-  async function cloudToken(cfg) {
-    const s = cloudGetCreds();
-    if (!s) return null;
-    if (s.access_token && s.expires_at - 60 > Date.now() / 1000) return s.access_token;
-    if (!_cloudRefreshing) {
-      _cloudRefreshing = (async () => {
-        try {
-          const r = await fetch(cfg.url + "/auth/v1/token?grant_type=refresh_token", {
-            method: "POST",
-            headers: cloudHeaders(cfg),
-            body: JSON.stringify({ refresh_token: s.refresh_token }),
-          });
-          const d = await r.json().catch(() => ({}));
-          if (!r.ok || !d.access_token) {
-            if (r.status >= 400 && r.status < 500) { Spicetify.LocalStorage.remove(KEY_CLOUD_SESSION); }
-            return null;
-          }
-          const next = cloudSessionFrom(d, s.email);
-          cloudUpdateCreds(next);
-          return next.access_token;
-        } catch (_) {
-          return null;
-        } finally {
-          _cloudRefreshing = null;
-        }
-      })();
-    }
-    return _cloudRefreshing;
-  }
-
-  async function cloudFetch(table, method, body, params) {
-    let cfg;
-    try { cfg = await cloudConfig(); } catch (_) { return { ok: false, error: "Service unavailable. Try again later." }; }
-    const token = await cloudToken(cfg);
-    if (!token) return { ok: false, error: "Session expired. Please connect again." };
-    let res;
-    try {
-      res = await fetch(cfg.url + "/rest/v1/" + table + (params || ""), {
-        method: method || "GET",
-        headers: {
-          ...cloudHeaders(cfg, token),
-          "Prefer": method === "POST" ? "resolution=merge-duplicates,return=representation" : "",
-        },
-        body: body ? JSON.stringify(body) : null,
-      });
-    } catch (_) {
-      return { ok: false, error: "Network error. Please try again." };
-    }
-    if (method === "DELETE" || (method === "PATCH" && res.status === 204)) return { ok: true };
-    const data = await res.json().catch(() => null);
-    if (!res.ok) return { ok: false, error: (data && data.message) || "Server error." };
-    return { ok: true, data };
-  }
-
-  async function cloudLogin(email, password) {
-    email = email.toLowerCase().trim();
-    let cfg;
-    try { cfg = await cloudConfig(); } catch (_) { return { ok: false, error: "Service unavailable. Try again later." }; }
-    let res;
-    try {
-      res = await fetch(cfg.url + "/auth/v1/token?grant_type=password", {
-        method: "POST",
-        headers: cloudHeaders(cfg),
-        body: JSON.stringify({ email, password }),
-      });
-    } catch (_) {
-      return { ok: false, error: "Network error. Please try again." };
-    }
-    const d = await res.json().catch(() => ({}));
-    if (res.status === 429) return { ok: false, error: "Too many attempts. Try again later." };
-    if (!res.ok || !d.access_token) return { ok: false, error: "Wrong email or password." };
-    cloudSaveCreds(cloudSessionFrom(d, email));
-    return { ok: true };
-  }
-
-  async function cloudPush() {
-    const creds = cloudGetCreds();
-    if (!creds) return { ok: false, error: "Not connected." };
-    const customs = loadCustomPresets();
-    const entries = Object.entries(customs);
-    if (entries.length === 0) return { ok: false, error: "No custom presets to push." };
-    let pushed = 0;
-    for (const [key, preset] of entries) {
-      const r = await cloudFetch("cs_presets", "POST", {
-        user_email: creds.email,
-        preset_key: key,
-        name: preset.name,
-        emoji: preset.emoji || "🎨",
-        colors: preset.colors,
-        updated_at: Date.now(),
-      });
-      if (r.ok) pushed++;
-    }
-    return { ok: true, count: pushed, total: entries.length };
-  }
-
-  async function cloudPull() {
-    const creds = cloudGetCreds();
-    if (!creds) return { ok: false, error: "Not connected." };
-    const res = await cloudFetch("cs_presets", "GET", null,
-      "?user_email=eq." + encodeURIComponent(creds.email) + "&select=*&order=updated_at.desc");
-    if (!res.ok || !res.data) return { ok: false, error: "Failed to fetch presets." };
-    if (res.data.length === 0) return { ok: false, error: "No cloud presets found." };
-    const customs = loadCustomPresets();
-    for (const p of res.data) {
-      customs[p.preset_key] = { name: p.name, emoji: p.emoji || "🎨", builtin: false, colors: p.colors };
-    }
-    saveCustomPresets(customs);
-    return { ok: true, count: res.data.length };
-  }
-
-
-
   function loadColors() {
     try {
       const s = Spicetify.LocalStorage.get(KEY_COLORS);
@@ -590,6 +416,36 @@
   function getAllPresets() {
     const community = isCommunityEnabled() ? loadCommunityPresets() : {};
     return { ...BUILTIN_PRESETS, ...community, ...loadCustomPresets() };
+  }
+
+  function sanitizePresetImport(raw) {
+    if (!raw || typeof raw !== "object") return null;
+    const src = (raw.presets && typeof raw.presets === "object") ? raw.presets : raw;
+    const list = Array.isArray(src) ? src : Object.values(src);
+    const allowed = new Set([...COLOR_DEFS.map(d => d.key), ...Object.keys(BUILTIN_PRESETS.default.colors)]);
+    const clean = s => String(s).replace(/[<>&"'`\u0000-\u001f]/g, "").trim();
+    const out = [];
+    for (const p of list) {
+      if (!p || typeof p !== "object" || !p.colors || typeof p.colors !== "object") continue;
+      const colors = {};
+      for (const [k, v] of Object.entries(p.colors)) {
+        if (!allowed.has(k) || typeof v !== "string") continue;
+        if (isGradientValue(v)) {
+          const m = /^linear-gradient\(\s*-?\d+(?:\.\d+)?deg\s*,(.*)\)\s*$/i.exec(v.trim());
+          if (m && (m[1].match(/#[0-9a-fA-F]{6}/g) || []).length >= 2) {
+            const g = parseGradientValue(v);
+            colors[k] = makeGradientValue(g.angle, g.stops);
+          }
+        } else if (isValidHex(v)) {
+          colors[k] = normalizeHex(v);
+        }
+      }
+      if (!Object.keys(colors).length) continue;
+      const name = clean(typeof p.name === "string" ? p.name : "").slice(0, 32).trim() || "Imported";
+      const emoji = (typeof p.emoji === "string" && clean(p.emoji)) ? Array.from(clean(p.emoji)).slice(0, 2).join("") : "🎨";
+      out.push({ name, emoji, colors: { ...BUILTIN_PRESETS.default.colors, ...colors } });
+    }
+    return out;
   }
 
 
@@ -1462,11 +1318,6 @@ ${encCls("chip")}[aria-pressed="true"],${encCls("chip")}[aria-checked="true"],${
 
   // ===========================================================
   // HEADER WASH
-  // Spotify draws a colour wash at the top of home / playlist / artist pages and fades it into the FLAT
-  // --background-base colour. With a gradient as main background that leaves a hard edge where the wash ends,
-  // so while the main background is a gradient the wash is faded out into it instead.
-  // The wash rules are found by reading Spotify's own stylesheets (their class names are hashed and change
-  // every release): position absolute, z-index -1, and a gradient that ends in var(--background-base).
   // ===========================================================
   const WASH_STYLE_ID = "cs4-wash-style";
   const _washSheetsDone = new WeakSet();
@@ -1763,14 +1614,8 @@ ${encCls("chip")}[aria-pressed="true"],${encCls("chip")}[aria-checked="true"],${
 
   const KEY_LANG = "cs4_lang";
 
-  const CS_SITE_LOGIN_URL = "https://chromashift.qzz.io/login";
-
-  const CS_ICON_ARROW = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M12 5l7 7-7 7"/></svg>';
-  const CS_ICON_UP    = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>';
-  const CS_ICON_DOWN  = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>';
-  const CS_ICON_EYE   = '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>';
-  const CS_ICON_EYE_OFF = '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24"/><line x1="1" y1="1" x2="23" y2="23"/></svg>';
-  const CS_ICON_CHECK = '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>';
+  const CS_ICON_EXPORT = '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m17 8-5-5-5 5"/><path d="M12 3v12"/></svg>';
+  const CS_ICON_IMPORT = '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m7 10 5 5 5-5"/><path d="M12 15V3"/></svg>';
 
 
   // ===========================================================
@@ -1834,28 +1679,13 @@ ${encCls("chip")}[aria-pressed="true"],${encCls("chip")}[aria-checked="true"],${
         csProgressBg: "Progress background", csProgressFg: "Progress color",
         csVolumeBg: "Volume background", csVolumeFg: "Volume color",
       },
-      tabCloud:           "Cloud",
+      exportBtn: "Export", importBtn: "Import",
+      toastExported: (n) => `${n} preset(s) exported!`, toastNoCustom: "No custom presets to export.",
+      toastImported: (n) => `${n} preset(s) imported!`, toastImportErr: "Invalid preset file.",
       tabSettings: "Settings",
       communityLabel:     "🌐 Enable community presets",
       versionsLabel: "⚙️ App versions", versionsCopyBtn: "Copy", versionsCopyTitle: "Copy Spotify / Spicetify / ChromaShift versions", versionsCopied: "Versions copied to clipboard", undoTitle: "Undo", redoTitle: "Redo", gradientTitle: "Gradient", gradientRemoveBtn: "Solid color", gradientTag: "Gradient", gradientAddBtn: "+ Color",
       communityNoneFound: "No community presets found.",
-      cloud: {
-        title:         "Cloud Sync",
-        desc:          "Connect your ChromaShift account to back up and sync presets across devices.",
-        emailLabel:    "Email",
-        pwLabel:       "Password",
-        connectBtn:    "Connect Account",
-        connecting:    "Connecting…",
-        connected:     "Connected",
-        pushBtn:       "Push to Cloud",
-        pushing:       "Pushing…",
-        pullBtn:       "Pull from Cloud",
-        pulling:       "Pulling…",
-        disconnectBtn: "Disconnect",
-        fillFields:    "Please fill in all fields.",
-        pushed:        "preset(s) pushed!",
-        pulled:        "preset(s) pulled! Reloading…",
-      },
       deleteTitle: "Delete",
       badgeCommunity: "community",
       badgeCustom: "custom",
@@ -1905,28 +1735,13 @@ ${encCls("chip")}[aria-pressed="true"],${encCls("chip")}[aria-checked="true"],${
         csProgressBg: "Progress background", csProgressFg: "Progress color",
         csVolumeBg: "Volume background", csVolumeFg: "Volume color",
       },
-      tabCloud:           "Cloud",
+      exportBtn: "Export", importBtn: "Import",
+      toastExported: (n) => `${n} preset(s) exported!`, toastNoCustom: "No custom presets to export.",
+      toastImported: (n) => `${n} preset(s) imported!`, toastImportErr: "Invalid preset file.",
       tabSettings: "Settings",
       communityLabel:     "🌐 Enable community presets",
       versionsLabel: "⚙️ App versions", versionsCopyBtn: "Copy", versionsCopyTitle: "Copy Spotify / Spicetify / ChromaShift versions", versionsCopied: "Versions copied to clipboard", undoTitle: "Undo", redoTitle: "Redo", gradientTitle: "Gradient", gradientRemoveBtn: "Solid color", gradientTag: "Gradient", gradientAddBtn: "+ Color",
       communityNoneFound: "No community presets found.",
-      cloud: {
-        title:         "Cloud Sync",
-        desc:          "Connect your ChromaShift account to back up and sync presets across devices.",
-        emailLabel:    "Email",
-        pwLabel:       "Password",
-        connectBtn:    "Connect Account",
-        connecting:    "Connecting…",
-        connected:     "Connected",
-        pushBtn:       "Push to Cloud",
-        pushing:       "Pushing…",
-        pullBtn:       "Pull from Cloud",
-        pulling:       "Pulling…",
-        disconnectBtn: "Disconnect",
-        fillFields:    "Please fill in all fields.",
-        pushed:        "preset(s) pushed!",
-        pulled:        "preset(s) pulled! Reloading…",
-      },
       deleteTitle: "Delete",
       badgeCommunity: "community",
       badgeCustom: "custom",
@@ -1976,28 +1791,13 @@ ${encCls("chip")}[aria-pressed="true"],${encCls("chip")}[aria-checked="true"],${
         csProgressBg: "Avanzamento sfondo", csProgressFg: "Avanzamento colore",
         csVolumeBg: "Volume sfondo", csVolumeFg: "Volume colore",
       },
-      tabCloud:           "Cloud",
+      exportBtn: "Esporta", importBtn: "Importa",
+      toastExported: (n) => `${n} preset esportati!`, toastNoCustom: "Nessun preset personalizzato da esportare.",
+      toastImported: (n) => `${n} preset importati!`, toastImportErr: "File preset non valido.",
       tabSettings: "Impostazioni",
       communityLabel:     "🌐 Abilita preset della community",
       versionsLabel: "⚙️ Versioni app", versionsCopyBtn: "Copia", versionsCopyTitle: "Copia versioni Spotify / Spicetify / ChromaShift", versionsCopied: "Versioni copiate negli appunti", undoTitle: "Annulla", redoTitle: "Ripeti", gradientTitle: "Gradiente", gradientRemoveBtn: "Colore pieno", gradientTag: "Gradiente", gradientAddBtn: "+ Colore",
       communityNoneFound: "Nessun preset community trovato.",
-      cloud: {
-        title:         "Sincronizzazione Cloud",
-        desc:          "Connetti il tuo account ChromaShift per fare il backup e sincronizzare i preset su più dispositivi.",
-        emailLabel:    "Email",
-        pwLabel:       "Password",
-        connectBtn:    "Connetti account",
-        connecting:    "Connessione…",
-        connected:     "Connesso",
-        pushBtn:       "Carica sul Cloud",
-        pushing:       "Caricamento…",
-        pullBtn:       "Scarica dal Cloud",
-        pulling:       "Download…",
-        disconnectBtn: "Disconnetti",
-        fillFields:    "Compila tutti i campi.",
-        pushed:        "preset caricati!",
-        pulled:        "preset scaricati! Ricaricamento…",
-      },
       deleteTitle: "Elimina",
       badgeCommunity: "community",
       badgeCustom: "personalizzato",
@@ -2047,28 +1847,13 @@ ${encCls("chip")}[aria-pressed="true"],${encCls("chip")}[aria-checked="true"],${
         csProgressBg: "Fortschritt Hintergrund", csProgressFg: "Fortschritt Farbe",
         csVolumeBg: "Lautstärke Hintergrund", csVolumeFg: "Lautstärke Farbe",
       },
-      tabCloud:           "Cloud",
+      exportBtn: "Exportieren", importBtn: "Importieren",
+      toastExported: (n) => `${n} Voreinstellung(en) exportiert!`, toastNoCustom: "Keine eigenen Voreinstellungen zum Exportieren.",
+      toastImported: (n) => `${n} Voreinstellung(en) importiert!`, toastImportErr: "Ungültige Preset-Datei.",
       tabSettings: "Einstellungen",
       communityLabel:     "🌐 Community-Presets aktivieren",
       versionsLabel: "⚙️ App-Versionen", versionsCopyBtn: "Kopieren", versionsCopyTitle: "Spotify-/Spicetify-/ChromaShift-Versionen kopieren", versionsCopied: "Versionen in die Zwischenablage kopiert", undoTitle: "Rückgängig", redoTitle: "Wiederholen", gradientTitle: "Verlauf", gradientRemoveBtn: "Vollfarbe", gradientTag: "Verlauf", gradientAddBtn: "+ Farbe",
       communityNoneFound: "Keine Community-Presets gefunden.",
-      cloud: {
-        title:         "Cloud-Synchronisation",
-        desc:          "Verbinde dein ChromaShift-Konto, um Presets zu sichern und geräteübergreifend zu synchronisieren.",
-        emailLabel:    "E-Mail",
-        pwLabel:       "Passwort",
-        connectBtn:    "Konto verbinden",
-        connecting:    "Verbinde…",
-        connected:     "Verbunden",
-        pushBtn:       "In die Cloud hochladen",
-        pushing:       "Hochladen…",
-        pullBtn:       "Aus der Cloud herunterladen",
-        pulling:       "Herunterladen…",
-        disconnectBtn: "Trennen",
-        fillFields:    "Bitte alle Felder ausfüllen.",
-        pushed:        "Preset(s) hochgeladen!",
-        pulled:        "Preset(s) heruntergeladen! Neustart…",
-      },
       deleteTitle: "Löschen",
       badgeCommunity: "community",
       badgeCustom: "benutzerdefiniert",
@@ -2118,28 +1903,13 @@ ${encCls("chip")}[aria-pressed="true"],${encCls("chip")}[aria-checked="true"],${
         csProgressBg: "Fond progression", csProgressFg: "Couleur progression",
         csVolumeBg: "Fond volume", csVolumeFg: "Couleur volume",
       },
-      tabCloud:           "Cloud",
+      exportBtn: "Exporter", importBtn: "Importer",
+      toastExported: (n) => `${n} préréglage(s) exporté(s) !`, toastNoCustom: "Aucun préréglage personnalisé à exporter.",
+      toastImported: (n) => `${n} préréglage(s) importé(s) !`, toastImportErr: "Fichier de préréglages invalide.",
       tabSettings: "Paramètres",
       communityLabel:     "🌐 Activer les préréglages communautaires",
       versionsLabel: "⚙️ Versions de l'app", versionsCopyBtn: "Copier", versionsCopyTitle: "Copier les versions Spotify / Spicetify / ChromaShift", versionsCopied: "Versions copiées dans le presse-papiers", undoTitle: "Annuler", redoTitle: "Rétablir", gradientTitle: "Dégradé", gradientRemoveBtn: "Couleur unie", gradientTag: "Dégradé", gradientAddBtn: "+ Couleur",
       communityNoneFound: "Aucun préréglage communautaire trouvé.",
-      cloud: {
-        title:         "Synchronisation Cloud",
-        desc:          "Connectez votre compte ChromaShift pour sauvegarder et synchroniser vos préréglages sur tous vos appareils.",
-        emailLabel:    "E-mail",
-        pwLabel:       "Mot de passe",
-        connectBtn:    "Connecter le compte",
-        connecting:    "Connexion…",
-        connected:     "Connecté",
-        pushBtn:       "Envoyer vers le Cloud",
-        pushing:       "Envoi…",
-        pullBtn:       "Récupérer depuis le Cloud",
-        pulling:       "Récupération…",
-        disconnectBtn: "Déconnecter",
-        fillFields:    "Veuillez remplir tous les champs.",
-        pushed:        "préréglage(s) envoyé(s) !",
-        pulled:        "préréglage(s) récupéré(s) ! Rechargement…",
-      },
       deleteTitle: "Supprimer",
       badgeCommunity: "communauté",
       badgeCustom: "personnalisé",
@@ -2189,28 +1959,13 @@ ${encCls("chip")}[aria-pressed="true"],${encCls("chip")}[aria-checked="true"],${
         csProgressBg: "Fondo progreso", csProgressFg: "Color progreso",
         csVolumeBg: "Fondo volumen", csVolumeFg: "Color volumen",
       },
-      tabCloud:           "Cloud",
+      exportBtn: "Exportar", importBtn: "Importar",
+      toastExported: (n) => `¡${n} preajuste(s) exportado(s)!`, toastNoCustom: "No hay preajustes personalizados para exportar.",
+      toastImported: (n) => `¡${n} preajuste(s) importado(s)!`, toastImportErr: "Archivo de preajustes no válido.",
       tabSettings: "Ajustes",
       communityLabel:     "🌐 Activar preajustes de la comunidad",
       versionsLabel: "⚙️ Versiones de la app", versionsCopyBtn: "Copiar", versionsCopyTitle: "Copiar versiones de Spotify / Spicetify / ChromaShift", versionsCopied: "Versiones copiadas al portapapeles", undoTitle: "Deshacer", redoTitle: "Rehacer", gradientTitle: "Degradado", gradientRemoveBtn: "Color sólido", gradientTag: "Degradado", gradientAddBtn: "+ Color",
       communityNoneFound: "No se encontraron preajustes de la comunidad.",
-      cloud: {
-        title:         "Sincronización en la nube",
-        desc:          "Conecta tu cuenta de ChromaShift para hacer copias de seguridad y sincronizar preajustes en todos tus dispositivos.",
-        emailLabel:    "Correo electrónico",
-        pwLabel:       "Contraseña",
-        connectBtn:    "Conectar cuenta",
-        connecting:    "Conectando…",
-        connected:     "Conectado",
-        pushBtn:       "Subir a la nube",
-        pushing:       "Subiendo…",
-        pullBtn:       "Descargar de la nube",
-        pulling:       "Descargando…",
-        disconnectBtn: "Desconectar",
-        fillFields:    "Por favor, rellena todos los campos.",
-        pushed:        "preajuste(s) subido(s)!",
-        pulled:        "preajuste(s) descargado(s)! Recargando…",
-      },
       deleteTitle: "Eliminar",
       badgeCommunity: "comunidad",
       badgeCustom: "personalizado",
@@ -2260,28 +2015,13 @@ ${encCls("chip")}[aria-pressed="true"],${encCls("chip")}[aria-checked="true"],${
         csProgressBg: "Фон прогресу", csProgressFg: "Колір прогресу",
         csVolumeBg: "Фон гучності", csVolumeFg: "Колір гучності",
       },
-      tabCloud:           "Хмара",
+      exportBtn: "Експорт", importBtn: "Імпорт",
+      toastExported: (n) => `Експортовано пресетів: ${n}!`, toastNoCustom: "Немає власних пресетів для експорту.",
+      toastImported: (n) => `Імпортовано пресетів: ${n}!`, toastImportErr: "Недійсний файл пресетів.",
       tabSettings: "Налаштування",
       communityLabel:     "🌐 Увімкнути пресети спільноти",
       versionsLabel: "⚙️ Версії застосунку", versionsCopyBtn: "Копіювати", versionsCopyTitle: "Копіювати версії Spotify / Spicetify / ChromaShift", versionsCopied: "Версії скопійовано в буфер обміну", undoTitle: "Скасувати", redoTitle: "Повторити", gradientTitle: "Градієнт", gradientRemoveBtn: "Суцільний колір", gradientTag: "Градієнт", gradientAddBtn: "+ Колір",
       communityNoneFound: "Пресети спільноти не знайдено.",
-      cloud: {
-        title:         "Хмарна синхронізація",
-        desc:          "Підключіть свій акаунт ChromaShift для резервного копіювання та синхронізації пресетів на різних пристроях.",
-        emailLabel:    "Електронна пошта",
-        pwLabel:       "Пароль",
-        connectBtn:    "Підключити акаунт",
-        connecting:    "Підключення…",
-        connected:     "Підключено",
-        pushBtn:       "Завантажити в хмару",
-        pushing:       "Завантаження…",
-        pullBtn:       "Отримати з хмари",
-        pulling:       "Отримання…",
-        disconnectBtn: "Відключити",
-        fillFields:    "Будь ласка, заповніть всі поля.",
-        pushed:        "пресет(и) завантажено!",
-        pulled:        "пресет(и) отримано! Перезавантаження…",
-      },
       deleteTitle: "Видалити",
       badgeCommunity: "спільнота",
       badgeCustom: "власний",
@@ -2331,28 +2071,13 @@ ${encCls("chip")}[aria-pressed="true"],${encCls("chip")}[aria-checked="true"],${
         csProgressBg: "Фон прогресса", csProgressFg: "Цвет прогресса",
         csVolumeBg: "Фон громкости", csVolumeFg: "Цвет громкости",
       },
-      tabCloud:           "Облако",
+      exportBtn: "Экспорт", importBtn: "Импорт",
+      toastExported: (n) => `Экспортировано пресетов: ${n}!`, toastNoCustom: "Нет собственных пресетов для экспорта.",
+      toastImported: (n) => `Импортировано пресетов: ${n}!`, toastImportErr: "Недопустимый файл пресетов.",
       tabSettings: "Настройки",
       communityLabel:     "🌐 Включить пресеты сообщества",
       versionsLabel: "⚙️ Версии приложений", versionsCopyBtn: "Копировать", versionsCopyTitle: "Скопировать версии Spotify / Spicetify / ChromaShift", versionsCopied: "Версии скопированы в буфер обмена", undoTitle: "Отменить", redoTitle: "Повторить", gradientTitle: "Градиент", gradientRemoveBtn: "Сплошной цвет", gradientTag: "Градиент", gradientAddBtn: "+ Цвет",
       communityNoneFound: "Пресеты сообщества не найдены.",
-      cloud: {
-        title:         "Облачная синхронизация",
-        desc:          "Подключите аккаунт ChromaShift для резервного копирования и синхронизации пресетов на всех устройствах.",
-        emailLabel:    "Электронная почта",
-        pwLabel:       "Пароль",
-        connectBtn:    "Подключить аккаунт",
-        connecting:    "Подключение…",
-        connected:     "Подключено",
-        pushBtn:       "Загрузить в облако",
-        pushing:       "Загрузка…",
-        pullBtn:       "Получить из облака",
-        pulling:       "Получение…",
-        disconnectBtn: "Отключить",
-        fillFields:    "Пожалуйста, заполните все поля.",
-        pushed:        "пресет(ов) загружено!",
-        pulled:        "пресет(ов) получено! Перезагрузка…",
-      },
       deleteTitle: "Удалить",
       badgeCommunity: "сообщество",
       badgeCustom: "свой",
@@ -2402,28 +2127,13 @@ ${encCls("chip")}[aria-pressed="true"],${encCls("chip")}[aria-checked="true"],${
         csProgressBg: "进度背景", csProgressFg: "进度颜色",
         csVolumeBg: "音量背景", csVolumeFg: "音量颜色",
       },
-      tabCloud:           "云端",
+      exportBtn: "导出", importBtn: "导入",
+      toastExported: (n) => `已导出 ${n} 个预设！`, toastNoCustom: "没有可导出的自定义预设。",
+      toastImported: (n) => `已导入 ${n} 个预设！`, toastImportErr: "预设文件无效。",
       tabSettings: "设置",
       communityLabel:     "🌐 启用社区预设",
       versionsLabel: "⚙️ 应用版本", versionsCopyBtn: "复制", versionsCopyTitle: "复制 Spotify / Spicetify / ChromaShift 版本", versionsCopied: "版本已复制到剪贴板", undoTitle: "撤销", redoTitle: "重做", gradientTitle: "渐变", gradientRemoveBtn: "纯色", gradientTag: "渐变", gradientAddBtn: "+ 颜色",
       communityNoneFound: "未找到社区预设。",
-      cloud: {
-        title:         "云端同步",
-        desc:          "连接您的 ChromaShift 账户，在所有设备上备份和同步预设。",
-        emailLabel:    "电子邮件",
-        pwLabel:       "密码",
-        connectBtn:    "连接账户",
-        connecting:    "连接中…",
-        connected:     "已连接",
-        pushBtn:       "上传到云端",
-        pushing:       "上传中…",
-        pullBtn:       "从云端下载",
-        pulling:       "下载中…",
-        disconnectBtn: "断开连接",
-        fillFields:    "请填写所有字段。",
-        pushed:        "个预设已上传！",
-        pulled:        "个预设已下载！正在重新加载…",
-      },
       deleteTitle: "删除",
       badgeCommunity: "社区",
       badgeCustom: "自定义",
@@ -2439,19 +2149,6 @@ ${encCls("chip")}[aria-pressed="true"],${encCls("chip")}[aria-checked="true"],${
   function setLang(code) {
     Spicetify.LocalStorage.set(KEY_LANG, code);
   }
-
-  const LOGIN_EXTRA = {
-    "en-GB": { forgot: "Forgot password?", noAccount: "Don't have an account?", registerFree: "Register free", showPw: "Show / hide password" },
-    "en-US": { forgot: "Forgot password?", noAccount: "Don't have an account?", registerFree: "Register free", showPw: "Show / hide password" },
-    "it":    { forgot: "Password dimenticata?", noAccount: "Non hai un account?", registerFree: "Registrati gratis", showPw: "Mostra / nascondi password" },
-    "de":    { forgot: "Passwort vergessen?", noAccount: "Noch kein Konto?", registerFree: "Kostenlos registrieren", showPw: "Passwort anzeigen / verbergen" },
-    "fr":    { forgot: "Mot de passe oubli\u00e9 ?", noAccount: "Pas encore de compte ?", registerFree: "S'inscrire gratuitement", showPw: "Afficher / masquer le mot de passe" },
-    "es":    { forgot: "\u00bfOlvidaste tu contrase\u00f1a?", noAccount: "\u00bfNo tienes cuenta?", registerFree: "Reg\u00edstrate gratis", showPw: "Mostrar / ocultar contrase\u00f1a" },
-    "uk":    { forgot: "\u0417\u0430\u0431\u0443\u043b\u0438 \u043f\u0430\u0440\u043e\u043b\u044c?", noAccount: "\u041d\u0435\u043c\u0430\u0454 \u043e\u0431\u043b\u0456\u043a\u043e\u0432\u043e\u0433\u043e \u0437\u0430\u043f\u0438\u0441\u0443?", registerFree: "\u0417\u0430\u0440\u0435\u0454\u0441\u0442\u0440\u0443\u0432\u0430\u0442\u0438\u0441\u044f \u0431\u0435\u0437\u043a\u043e\u0448\u0442\u043e\u0432\u043d\u043e", showPw: "\u041f\u043e\u043a\u0430\u0437\u0430\u0442\u0438 / \u0441\u0445\u043e\u0432\u0430\u0442\u0438 \u043f\u0430\u0440\u043e\u043b\u044c" },
-    "ru":    { forgot: "\u0417\u0430\u0431\u044b\u043b\u0438 \u043f\u0430\u0440\u043e\u043b\u044c?", noAccount: "\u041d\u0435\u0442 \u0430\u043a\u043a\u0430\u0443\u043d\u0442\u0430?", registerFree: "\u0417\u0430\u0440\u0435\u0433\u0438\u0441\u0442\u0440\u0438\u0440\u043e\u0432\u0430\u0442\u044c\u0441\u044f \u0431\u0435\u0441\u043f\u043b\u0430\u0442\u043d\u043e", showPw: "\u041f\u043e\u043a\u0430\u0437\u0430\u0442\u044c / \u0441\u043a\u0440\u044b\u0442\u044c \u043f\u0430\u0440\u043e\u043b\u044c" },
-    "zh":    { forgot: "\u5fd8\u8bb0\u5bc6\u7801\uff1f", noAccount: "\u8fd8\u6ca1\u6709\u8d26\u53f7\uff1f", registerFree: "\u514d\u8d39\u6ce8\u518c", showPw: "\u663e\u793a / \u9690\u85cf\u5bc6\u7801" },
-  };
-  function lt() { return LOGIN_EXTRA[getLang()] || LOGIN_EXTRA["en-GB"]; }
 
   function t() {
     return TRANSLATIONS[getLang()] || TRANSLATIONS["en-GB"];
@@ -2554,6 +2251,8 @@ ${encCls("chip")}[aria-pressed="true"],${encCls("chip")}[aria-checked="true"],${
 .cs4-preset-del{position:absolute;top:8px;right:8px;width:21px;height:21px;border-radius:50%;border:none;background:rgba(255,80,80,.15);color:#ff6b6b;font-size:11px;cursor:pointer;display:none;align-items:center;justify-content:center;transition:background .14s}
 .cs4-preset-card:hover .cs4-preset-del{display:flex}
 .cs4-preset-del:hover{background:rgba(255,80,80,.3)}
+.cs4-io-row{display:flex;gap:10px;margin-top:12px}
+.cs4-io-row .cs4-btn{flex:1;justify-content:center}
 .cs4-save-row{display:flex;gap:10px;align-items:center;background:${card};border-radius:12px;padding:14px 16px}
 .cs4-name-input{flex:1;background:${hl};border:1.5px solid ${hlEl};border-radius:8px;padding:8px 12px;font-size:13px;color:${txt};outline:none;transition:border-color .15s}
 .cs4-name-input::placeholder{color:${sub}}
@@ -2626,39 +2325,6 @@ ${encCls("chip")}[aria-pressed="true"],${encCls("chip")}[aria-checked="true"],${
 .cs4-btn-secondary:hover{background:${hlEl};transform:scale(1.02)}
 .cs4-btn-danger{background:rgba(255,80,80,.13);color:#ff6b6b}
 .cs4-btn-danger:hover{background:rgba(255,80,80,.26)}
-.cs4-lg-wrap{display:flex;justify-content:center;padding:6px 0 4px}
-.cs4-lg-card{position:relative;overflow:hidden;width:100%;max-width:420px;box-sizing:border-box;background:${card};border:1px solid ${hlEl};border-radius:20px;padding:34px 32px;box-shadow:0 30px 70px rgba(0,0,0,.45)}
-.cs4-lg-card::before{content:"";position:absolute;top:0;left:0;right:0;height:1px;background:linear-gradient(90deg,transparent,${acc},transparent);opacity:.6}
-.cs4-lg-head{text-align:center;margin-bottom:24px}
-.cs4-lg-avatar{width:46px;height:46px;border-radius:50%;margin:0 auto 14px;display:flex;align-items:center;justify-content:center;background:${acc}22;border:1px solid ${acc}55;color:${acc}}
-.cs4-lg-title{font-size:25px;font-weight:800;letter-spacing:-.04em;line-height:1.15;color:${txt};margin:0 0 6px}
-.cs4-lg-title b{color:${acc};font-weight:800}
-.cs4-lg-sub{font-size:12.5px;line-height:1.55;color:${sub};margin:0}
-.cs4-lg-sub.cs4-lg-mono{font-family:monospace;font-size:12px;word-break:break-all}
-.cs4-lg-alert{display:none;border-radius:8px;padding:10px 14px;font-size:12px;font-family:monospace;margin-bottom:16px}
-.cs4-lg-group{margin-bottom:16px}
-.cs4-lg-label{display:block;font-family:monospace;font-size:10.5px;letter-spacing:.14em;text-transform:uppercase;color:${sub};margin-bottom:7px}
-.cs4-lg-input{width:100%;box-sizing:border-box;background:${hl};border:1px solid ${hlEl};border-radius:8px;color:${txt};font-size:13.5px;padding:11px 15px;outline:none;transition:border-color .2s,box-shadow .2s}
-.cs4-lg-input::placeholder{color:${sub};opacity:.7}
-.cs4-lg-input:focus{border-color:${acc};box-shadow:0 0 0 3px ${acc}22}
-.cs4-lg-pw{position:relative}
-.cs4-lg-pw .cs4-lg-input{padding-right:44px}
-.cs4-lg-eye{position:absolute;right:10px;top:50%;transform:translateY(-50%);background:none;border:none;color:${sub};cursor:pointer;padding:4px;display:flex;transition:color .2s}
-.cs4-lg-eye:hover{color:${txt}}
-.cs4-lg-row{display:flex;align-items:center;justify-content:flex-end;gap:10px;margin:2px 0 22px}
-.cs4-lg-link{font-family:monospace;font-size:11.5px;letter-spacing:.04em;color:${sub};text-decoration:none;cursor:pointer;transition:color .2s}
-.cs4-lg-link:hover{color:${acc}}
-.cs4-lg-btn{display:flex;align-items:center;justify-content:center;gap:8px;width:100%;box-sizing:border-box;border:none;border-radius:100px;padding:12px 24px;font-size:13.5px;font-weight:700;cursor:pointer;background:${acc};color:${accTxt};box-shadow:0 0 22px ${accGlo};transition:transform .15s,box-shadow .15s,opacity .2s,background .15s}
-.cs4-lg-btn:hover{transform:translateY(-2px);box-shadow:0 0 36px ${acc}88}
-.cs4-lg-btn:disabled{opacity:.5;pointer-events:none}
-.cs4-lg-btn-alt{background:${hl};color:${txt};box-shadow:none}
-.cs4-lg-btn-alt:hover{background:${hlEl};box-shadow:none}
-.cs4-lg-btn-danger{background:rgba(255,80,80,.13);color:#ff6b6b;box-shadow:none}
-.cs4-lg-btn-danger:hover{background:rgba(255,80,80,.26);box-shadow:none}
-.cs4-lg-stack{display:flex;flex-direction:column;gap:10px}
-.cs4-lg-foot{text-align:center;font-size:12px;color:${sub};margin:18px 0 0}
-.cs4-lg-foot a{color:${acc};font-weight:700;text-decoration:none;cursor:pointer}
-.cs4-lg-foot a:hover{text-decoration:underline}
 #cs4-toast{position:fixed;bottom:28px;left:50%;transform:translateX(-50%) translateY(70px);background:${bgEl};color:${txt};border:1px solid ${hlEl};border-left:3px solid ${acc};padding:11px 22px;border-radius:10px;font-size:13px;font-weight:600;z-index:999999;opacity:0;pointer-events:none;white-space:nowrap;transition:opacity .22s,transform .28s cubic-bezier(.34,1.56,.64,1)}
 #cs4-toast.cs4-show{opacity:1;transform:translateX(-50%) translateY(0)}
 `;
@@ -2676,7 +2342,6 @@ ${encCls("chip")}[aria-pressed="true"],${encCls("chip")}[aria-checked="true"],${
 <div class="cs4-tabs">
   <button class="cs4-tab cs4-active" data-panel="presets">${tr.tabPresets}</button>
   <button class="cs4-tab" data-panel="editor">${tr.tabEditor}</button>
-  <button class="cs4-tab" data-panel="cloud">${tr.tabCloud}</button>
   <button class="cs4-tab" data-panel="settings">${tr.tabSettings}</button>
 </div>
 <div class="cs4-panel cs4-active" id="cs4-panel-presets">
@@ -2684,6 +2349,11 @@ ${encCls("chip")}[aria-pressed="true"],${encCls("chip")}[aria-checked="true"],${
   <div class="cs4-save-row">
     <input class="cs4-name-input" id="cs4-pname" placeholder="${tr.presetNamePh}" maxlength="32">
     <button class="cs4-btn cs4-btn-primary" id="cs4-save-btn">${tr.saveBtn}</button>
+  </div>
+  <div class="cs4-io-row">
+    <button class="cs4-btn cs4-btn-secondary" id="cs4-export-btn" type="button">${CS_ICON_EXPORT}${tr.exportBtn}</button>
+    <button class="cs4-btn cs4-btn-secondary" id="cs4-import-btn" type="button">${CS_ICON_IMPORT}${tr.importBtn}</button>
+    <input type="file" id="cs4-import-file" accept=".json,application/json" hidden>
   </div>
 </div>
 <div class="cs4-panel" id="cs4-panel-editor">
@@ -2702,9 +2372,6 @@ ${encCls("chip")}[aria-pressed="true"],${encCls("chip")}[aria-checked="true"],${
       <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="m15 14 5-5-5-5"/><path d="M20 9H9.5A5.5 5.5 0 0 0 4 14.5v0A5.5 5.5 0 0 0 9.5 20H13"/></svg>
     </button>
   </div>
-</div>
-<div class="cs4-panel" id="cs4-panel-cloud">
-  <div id="cs4-cloud-container"></div>
 </div>
 <div class="cs4-panel" id="cs4-panel-settings">
   <div class="cs4-community-row">
@@ -2737,7 +2404,7 @@ ${encCls("chip")}[aria-pressed="true"],${encCls("chip")}[aria-checked="true"],${
   </div>
 </div>
 <div class="cs4-footer">
-  <a class="cs4-footer-link" href="https://chromashift.qzz.io/" target="_blank">${tr.footerLink}</a>
+  <a class="cs4-footer-link" href="https://github.com/stefaceriani/chromashift/issues" target="_blank">${tr.footerLink}</a>
 </div>
 `;
     let toastEl = document.getElementById("cs4-toast");
@@ -3266,150 +2933,41 @@ ${encCls("chip")}[aria-pressed="true"],${encCls("chip")}[aria-checked="true"],${
 
     buildEditor();
     syncPickers();
-    buildCloudPanel();
+    document.getElementById("cs4-export-btn").addEventListener("click", () => {
+      const customs = loadCustomPresets();
+      const keys = Object.keys(customs);
+      if (!keys.length) { toast(t().toastNoCustom); return; }
+      const presets = {};
+      keys.forEach(k => { const p = customs[k]; presets[k] = { name: p.name, emoji: p.emoji || "🎨", colors: p.colors }; });
+      const blob = new Blob([JSON.stringify({ app: "ChromaShift", format: 1, presets }, null, 2)], { type: "application/json" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url; a.download = "chromashift-presets.json";
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 5000);
+      toast(t().toastExported(keys.length));
+    });
 
-
-    function buildCloudPanel() {
-      const wrap = document.getElementById("cs4-cloud-container");
-      if (!wrap) return;
-      const creds = cloudGetCreds();
-      wrap.innerHTML = creds ? renderConnected(creds.email) : renderLogin();
-      wireCloud();
-    }
-
-    function renderLogin() {
-      const tr2 = t(), x = lt();
-      return `
-        <div class="cs4-lg-wrap">
-          <div class="cs4-lg-card">
-            <div id="cs4-cloud-alert" class="cs4-lg-alert"></div>
-            <div class="cs4-lg-group">
-              <label class="cs4-lg-label" for="cs4-cloud-email">${tr2.cloud.emailLabel}</label>
-              <input class="cs4-lg-input" id="cs4-cloud-email" type="email" placeholder="you@example.com" autocomplete="email">
-            </div>
-            <div class="cs4-lg-group">
-              <label class="cs4-lg-label" for="cs4-cloud-pw">${tr2.cloud.pwLabel}</label>
-              <div class="cs4-lg-pw">
-                <input class="cs4-lg-input" id="cs4-cloud-pw" type="password" placeholder="&bull;&bull;&bull;&bull;&bull;&bull;&bull;&bull;" autocomplete="current-password">
-                <button class="cs4-lg-eye" id="cs4-cloud-eye" type="button" title="${x.showPw}" aria-label="${x.showPw}">${CS_ICON_EYE}</button>
-              </div>
-            </div>
-            <div class="cs4-lg-row">
-              <a class="cs4-lg-link" href="${CS_SITE_LOGIN_URL}" target="_blank" rel="noopener">${x.forgot}</a>
-            </div>
-            <button id="cs4-cloud-login" class="cs4-lg-btn" type="button">${tr2.cloud.connectBtn}${CS_ICON_ARROW}</button>
-            <p class="cs4-lg-foot">${x.noAccount} <a href="${CS_SITE_LOGIN_URL}" target="_blank" rel="noopener">${x.registerFree}</a></p>
-          </div>
-        </div>`;
-    }
-
-    function renderConnected(email) {
-      const tr2 = t();
-      return `
-        <div class="cs4-lg-wrap">
-          <div class="cs4-lg-card">
-            <div class="cs4-lg-head">
-              <div class="cs4-lg-avatar">${CS_ICON_CHECK}</div>
-              <h1 class="cs4-lg-title"><b>${tr2.cloud.connected}</b></h1>
-              <p class="cs4-lg-sub cs4-lg-mono">${email}</p>
-            </div>
-            <div id="cs4-cloud-alert" class="cs4-lg-alert"></div>
-            <div class="cs4-lg-stack">
-              <button id="cs4-cloud-push" class="cs4-lg-btn" type="button">${CS_ICON_UP}${tr2.cloud.pushBtn}</button>
-              <button id="cs4-cloud-pull" class="cs4-lg-btn cs4-lg-btn-alt" type="button">${CS_ICON_DOWN}${tr2.cloud.pullBtn}</button>
-              <button id="cs4-cloud-disconnect" class="cs4-lg-btn cs4-lg-btn-danger" type="button">${tr2.cloud.disconnectBtn}</button>
-            </div>
-          </div>
-        </div>`;
-    }
-
-    function showCloudMsg(type, msg) {
-      const el = document.getElementById("cs4-cloud-alert");
-      if (!el) return;
-      el.textContent = msg;
-      el.style.display = "block";
-      el.style.background = type === "ok" ? "rgba(29,185,84,.1)" : "rgba(232,67,147,.1)";
-      el.style.border     = type === "ok" ? "1px solid rgba(29,185,84,.3)" : "1px solid rgba(232,67,147,.3)";
-      el.style.color      = type === "ok" ? acc : "#e84393";
-      clearTimeout(el._t);
-      el._t = setTimeout(() => { el.style.display = "none"; }, 4000);
-    }
-
-    function wireCloud() {
-      const eyeBtn = document.getElementById("cs4-cloud-eye");
-      if (eyeBtn) {
-        eyeBtn.addEventListener("click", () => {
-          const inp = document.getElementById("cs4-cloud-pw");
-          if (!inp) return;
-          const show = inp.type === "password";
-          inp.type = show ? "text" : "password";
-          eyeBtn.innerHTML = show ? CS_ICON_EYE_OFF : CS_ICON_EYE;
-        });
-      }
-
-      const loginBtn = document.getElementById("cs4-cloud-login");
-      if (loginBtn) {
-        const doLogin = async () => {
-          const email = (document.getElementById("cs4-cloud-email") || {}).value || "";
-          const pw    = (document.getElementById("cs4-cloud-pw") || {}).value || "";
-          if (!email || !pw) { showCloudMsg("err", t().cloud.fillFields); return; }
-          loginBtn.textContent = t().cloud.connecting;
-          loginBtn.disabled = true;
-          const res = await cloudLogin(email.trim(), pw);
-          if (!res.ok) {
-            loginBtn.innerHTML = t().cloud.connectBtn + CS_ICON_ARROW;
-            loginBtn.disabled = false;
-            showCloudMsg("err", res.error);
-            return;
-          }
-          buildCloudPanel();
-        };
-        loginBtn.addEventListener("click", doLogin);
-        ["cs4-cloud-email", "cs4-cloud-pw"].forEach(id => {
-          const el = document.getElementById(id);
-          if (el) el.addEventListener("keydown", e => { if (e.key === "Enter") doLogin(); });
-        });
-      }
-
-      const pushBtn = document.getElementById("cs4-cloud-push");
-      if (pushBtn) {
-        pushBtn.addEventListener("click", async () => {
-          pushBtn.disabled = true;
-          pushBtn.textContent = t().cloud.pushing;
-          const res = await cloudPush();
-          pushBtn.disabled = false;
-          pushBtn.innerHTML = CS_ICON_UP + t().cloud.pushBtn;
-          if (!res.ok) { showCloudMsg("err", res.error); return; }
-          showCloudMsg("ok", res.count + " " + t().cloud.pushed);
-        });
-      }
-
-      const pullBtn = document.getElementById("cs4-cloud-pull");
-      if (pullBtn) {
-        pullBtn.addEventListener("click", async () => {
-          pullBtn.disabled = true;
-          pullBtn.textContent = t().cloud.pulling;
-          const res = await cloudPull();
-          pullBtn.disabled = false;
-          pullBtn.innerHTML = CS_ICON_DOWN + t().cloud.pullBtn;
-          if (!res.ok) { showCloudMsg("err", res.error); return; }
-          showCloudMsg("ok", res.count + " " + t().cloud.pulled);
-          setTimeout(() => {
-            try { Spicetify.Platform.reload(); } catch(_) {
-              try { window.location.reload(); } catch(__) {}
-            }
-          }, 1200);
-        });
-      }
-
-      const discBtn = document.getElementById("cs4-cloud-disconnect");
-      if (discBtn) {
-        discBtn.addEventListener("click", () => {
-          cloudClearCreds();
-          buildCloudPanel();
-        });
-      }
-    }
+    const importFile = document.getElementById("cs4-import-file");
+    document.getElementById("cs4-import-btn").addEventListener("click", () => { importFile.value = ""; importFile.click(); });
+    importFile.addEventListener("change", () => {
+      const f = importFile.files && importFile.files[0];
+      if (!f) return;
+      const reader = new FileReader();
+      reader.onerror = () => toast(t().toastImportErr);
+      reader.onload = () => {
+        let list = null;
+        try { list = sanitizePresetImport(JSON.parse(reader.result)); } catch (_) {}
+        if (!list || !list.length) { toast(t().toastImportErr); return; }
+        const customs = loadCustomPresets();
+        const stamp = Date.now();
+        list.forEach((p, i) => { customs["custom_" + stamp + "_" + i] = { name: p.name, emoji: p.emoji, builtin: false, colors: p.colors }; });
+        saveCustomPresets(customs);
+        renderPresets();
+        toast(t().toastImported(list.length));
+      };
+      reader.readAsText(f);
+    });
 
     document.getElementById("cs4-apply").addEventListener("click", () => {
       applyColors(editColors); saveColors(editColors);
