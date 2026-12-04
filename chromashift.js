@@ -1,6 +1,3 @@
-// NAME: ChromaShift
-// AUTHOR: stefaceriani
-// DESCRIPTION: Customise every Spotify colour from the Settings page.
 // VERSION: 3.5.6
 
 (function ChromaShift() {
