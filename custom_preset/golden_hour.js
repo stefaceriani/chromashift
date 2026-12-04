@@ -1,8 +1,3 @@
-// PRESET NAME: 🌙 Golden Hour
-// REQUESTED BY: @stefaceriani
-// CS VERSION: 3.5.1
-// PRESET VERSION: 1.0.0
-
 golden: {
   name: "Golden Hour",
   emoji: "🌙",
