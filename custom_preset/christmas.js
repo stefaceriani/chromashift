@@ -1,5 +1,5 @@
 christmas: {
-      name: "Christmas",
+      name: "Christmas (gradient-compatible)",
       emoji: "🎄",
       colors: {
         csCard: "#11301f",
