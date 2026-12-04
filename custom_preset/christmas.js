@@ -1,4 +1,4 @@
-Christmas: {
+christmas: {
       name: "Christmas",
       emoji: "🎄",
       colors: {
