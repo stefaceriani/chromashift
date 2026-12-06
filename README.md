@@ -1,4 +1,4 @@
-# 🎨 ChromaShift - v3.5.1
+# 🎨 ChromaShift - v3.5.7
 
 > Customize every Spotify color from the Settings page — in real time.
 
