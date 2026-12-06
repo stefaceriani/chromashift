@@ -1,4 +1,4 @@
-// VERSION: 3.5.6
+// VERSION: 3.5.7
 
 (function ChromaShift() {
   "use strict";
@@ -3043,7 +3043,7 @@ ${encCls("chip")}[aria-pressed="true"],${encCls("chip")}[aria-checked="true"],${
   // AUTO-UPDATER
   // ===========================================================
 
-  const CURRENT_VERSION  = "3.5.6";
+  const CURRENT_VERSION  = "3.5.7";
   const RELEASES_API     = "https://api.github.com/repos/stefaceriani/chromashift/releases/latest";
   const RELEASES_PAGE    = "https://github.com/stefaceriani/chromashift/releases";
   const UPDATE_INTERVAL  = 60 * 60 * 1000;
