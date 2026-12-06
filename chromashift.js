@@ -367,8 +367,8 @@
 
   async function fetchCommunityPresets() {
     const URLS = [
-      "https://cdn.jsdelivr.net/gh/stefaceriani/chromashift@main/custom_preset",
       "https://raw.githubusercontent.com/stefaceriani/chromashift/main/custom_preset",
+      "https://cdn.jsdelivr.net/gh/stefaceriani/chromashift@main/custom_preset",
     ];
 
     let index = null;
@@ -391,11 +391,18 @@
         const code = await res.text();
 
         const nameMatch = code.match(/\/\/\s*PRESET NAME:\s*(.+)/);
-        if (!nameMatch) return;
-        const nameFull = nameMatch[1].trim();
-        const emojiMatch = nameFull.match(/^\p{Emoji}+\s*/u);
-        const emoji = emojiMatch ? emojiMatch[0].trim() : "🎨";
-        const name = nameFull.replace(/^\p{Emoji}+\s*/u, "").trim() || nameFull;
+        const fieldName = code.match(/\bname:\s*["'`]([^"'`]+)["'`]/);
+        const fieldEmoji = code.match(/\bemoji:\s*["'`]([^"'`]+)["'`]/);
+        let name, emoji;
+        if (nameMatch) {
+          const nameFull = nameMatch[1].trim();
+          const emojiMatch = nameFull.match(/^\p{Emoji}+\s*/u);
+          emoji = emojiMatch ? emojiMatch[0].trim() : "🎨";
+          name = nameFull.replace(/^\p{Emoji}+\s*/u, "").trim() || nameFull;
+        } else if (fieldName) {
+          name = fieldName[1].trim();
+          emoji = fieldEmoji ? fieldEmoji[1].trim() : "🎨";
+        } else return;
 
         const colorsMatch = code.match(/colors:\s*\{([\s\S]*?)\}/);
         if (!colorsMatch) return;
@@ -1597,9 +1604,7 @@ ${encCls("chip")}[aria-pressed="true"],${encCls("chip")}[aria-checked="true"],${
       document.querySelector(".x-settings-container") ||
       document.querySelector("[class*='settings-container']") ||
       document.querySelector('[data-testid="settings-page"]') ||
-      document.querySelector('[data-testid="settings"]') ||
-      document.querySelector(".main-view-container__scroll-node-child") ||
-      document.querySelector("[class*='scroll-node-child']");
+      document.querySelector('[data-testid="settings"]');
     if (!target) return;
 
     const section = document.createElement("div");
@@ -1686,6 +1691,7 @@ ${encCls("chip")}[aria-pressed="true"],${encCls("chip")}[aria-checked="true"],${
       deleteTitle: "Delete",
       badgeCommunity: "community",
       badgeCustom: "custom",
+      badgeGradient: "gradient",
       footerLink: "Report an issue",
     },
     "en-US": {
@@ -1742,6 +1748,7 @@ ${encCls("chip")}[aria-pressed="true"],${encCls("chip")}[aria-checked="true"],${
       deleteTitle: "Delete",
       badgeCommunity: "community",
       badgeCustom: "custom",
+      badgeGradient: "gradient",
       footerLink: "Report an issue",
     },
     "it": {
@@ -1798,6 +1805,7 @@ ${encCls("chip")}[aria-pressed="true"],${encCls("chip")}[aria-checked="true"],${
       deleteTitle: "Elimina",
       badgeCommunity: "community",
       badgeCustom: "personalizzato",
+      badgeGradient: "gradiente",
       footerLink: "Segnala un problema",
     },
     "de": {
@@ -1854,6 +1862,7 @@ ${encCls("chip")}[aria-pressed="true"],${encCls("chip")}[aria-checked="true"],${
       deleteTitle: "Löschen",
       badgeCommunity: "community",
       badgeCustom: "benutzerdefiniert",
+      badgeGradient: "Verlauf",
       footerLink: "Melde ein Problem",
     },
     "fr": {
@@ -1910,6 +1919,7 @@ ${encCls("chip")}[aria-pressed="true"],${encCls("chip")}[aria-checked="true"],${
       deleteTitle: "Supprimer",
       badgeCommunity: "communauté",
       badgeCustom: "personnalisé",
+      badgeGradient: "dégradé",
       footerLink: "Signale un problème",
     },
     "es": {
@@ -1966,6 +1976,7 @@ ${encCls("chip")}[aria-pressed="true"],${encCls("chip")}[aria-checked="true"],${
       deleteTitle: "Eliminar",
       badgeCommunity: "comunidad",
       badgeCustom: "personalizado",
+      badgeGradient: "degradado",
       footerLink: "Reporta un problema",
     },
     "uk": {
@@ -2022,6 +2033,7 @@ ${encCls("chip")}[aria-pressed="true"],${encCls("chip")}[aria-checked="true"],${
       deleteTitle: "Видалити",
       badgeCommunity: "спільнота",
       badgeCustom: "власний",
+      badgeGradient: "градієнт",
       footerLink: "Повідоми про проблему",
     },
     "ru": {
@@ -2078,6 +2090,7 @@ ${encCls("chip")}[aria-pressed="true"],${encCls("chip")}[aria-checked="true"],${
       deleteTitle: "Удалить",
       badgeCommunity: "сообщество",
       badgeCustom: "свой",
+      badgeGradient: "градиент",
       footerLink: "Сообщи о проблеме",
     },
     "zh": {
@@ -2134,6 +2147,7 @@ ${encCls("chip")}[aria-pressed="true"],${encCls("chip")}[aria-checked="true"],${
       deleteTitle: "删除",
       badgeCommunity: "社区",
       badgeCustom: "自定义",
+      badgeGradient: "渐变",
       footerLink: "报告问题",
     },
   };
@@ -2229,6 +2243,9 @@ ${encCls("chip")}[aria-pressed="true"],${encCls("chip")}[aria-checked="true"],${
 .cs4-preset-name{font-size:13px;font-weight:700;color:${txt};display:flex;align-items:center;gap:6px;flex-wrap:wrap}
 .cs4-preset-badge{font-size:9px;font-weight:700;letter-spacing:.8px;text-transform:uppercase;padding:2px 6px;border-radius:4px;background:${accDim}33;color:${acc};margin-left:auto}
 .cs4-preset-badge-community{font-size:9px;font-weight:700;letter-spacing:.8px;text-transform:uppercase;padding:2px 6px;border-radius:4px;background:#5865F233;color:#5865F2;margin-left:auto}
+.cs4-preset-badges{display:flex;gap:4px;margin-left:auto}
+.cs4-preset-badges>span{margin-left:0}
+.cs4-preset-badge-gradient{font-size:9px;font-weight:700;letter-spacing:.8px;text-transform:uppercase;padding:2px 6px;border-radius:4px;background:linear-gradient(135deg,#ff6ec466,#7873f566);color:#f0d9ff;margin-left:auto}
 .cs4-community-row{display:flex;align-items:center;justify-content:space-between;background:${card};border-radius:12px;padding:12px 16px;margin-bottom:14px;gap:12px}
 .cs4-beta-tag{font-size:9px;font-weight:800;letter-spacing:.8px;text-transform:uppercase;padding:2px 6px;border-radius:999px;border:1.5px solid ${acc};color:${acc}}
 .cs4-sch-line{display:flex;align-items:center;gap:8px;font-size:12px;color:${sub}}
@@ -2435,6 +2452,7 @@ ${encCls("chip")}[aria-pressed="true"],${encCls("chip")}[aria-checked="true"],${
         const el = document.createElement("div");
         el.className = "cs4-preset-card" + (key === activePresetKey ? " cs4-active" : "");
         const swKeys = ["csMain","csAccent","csText","csSidebar","csPlayer"];
+        const hasGrad = Object.values(preset.colors || {}).some(v => typeof v === "string" && isGradientValue(v));
         el.innerHTML = `
           <div class="cs4-preset-swatches">
             ${swKeys.map(k=>`<div class="cs4-swatch" style="background:${preset.colors[k]||"#222"}"></div>`).join("")}
@@ -2442,7 +2460,7 @@ ${encCls("chip")}[aria-pressed="true"],${encCls("chip")}[aria-checked="true"],${
           <div class="cs4-preset-name">
             <span>${preset.emoji||"🎨"}</span>
             <span>${preset.builtin ? (t().presetNames?.[key] || preset.name) : preset.name}</span>
-            ${preset.community ? `<span class="cs4-preset-badge-community">${t().badgeCommunity}</span>` : !preset.builtin ? `<span class="cs4-preset-badge">${t().badgeCustom}</span>` : ""}
+            ${(preset.community || !preset.builtin || hasGrad) ? `<span class="cs4-preset-badges">${preset.community ? `<span class="cs4-preset-badge-community">${t().badgeCommunity}</span>` : !preset.builtin ? `<span class="cs4-preset-badge">${t().badgeCustom}</span>` : ""}${hasGrad ? `<span class="cs4-preset-badge-gradient">${t().badgeGradient}</span>` : ""}</span>` : ""}
           </div>
           ${!preset.builtin && !preset.community ? `<button class="cs4-preset-del" title="${t().deleteTitle}">✕</button>` : ""}`;
         el.addEventListener("click", e => {
@@ -3123,6 +3141,15 @@ ${encCls("chip")}[aria-pressed="true"],${encCls("chip")}[aria-checked="true"],${
   applySchedule(false);
   setInterval(() => applySchedule(false), 60000);
   setTimeout(() => { tryMount(); runAllFixes(); }, 800);
+  if (isCommunityEnabled()) {
+    const sig = o => JSON.stringify(Object.keys(o).sort().map(k => [k, o[k]]));
+    fetchCommunityPresets().then(presets => {
+      if (!presets || sig(presets) === sig(loadCommunityPresets())) return;
+      saveCommunityPresets(presets);
+      const sec = document.getElementById(SECTION_ID);
+      if (sec) renderUI(sec);
+    }).catch(() => {});
+  }
   setTimeout(checkForUpdates, 5000);
   setInterval(checkForUpdates, UPDATE_INTERVAL);
   window.addEventListener("load", () => setTimeout(runAllFixes, 500));
