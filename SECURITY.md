@@ -4,10 +4,9 @@
 
 | Version    | Supported | Notes              |
 | ---------- | --------- | ------------------ |
-| 3.5.1      | ✅         | Fully supported    |
-| 3.5.0      | ❌         | Outdated, not safe |
-| 3.4.1      | ❌         | Outdated, not safe |
-| < 3.4.0    | ❌         | Outdated, not safe |
+| 3.5.7      | ✅         | Fully supported    |
+| 3.5.6      | 🟡         | Partially supported |
+| < 3.5.5    | ❌         | Outdated, not safe |
 
 ## 🛡️ Reporting a Vulnerability
 
