@@ -15,8 +15,6 @@ If you discover a security vulnerability, please **do not open a public issue**.
 Instead, report it privately by contacting:
 
 * Email: [stefano.ceriani@blu.it](mailto:stefano.ceriani@blu.it)
-<!-- * Instagram: [stefa.ceriani](https://www.instagram.com/stefa.ceriani/)
-* Site: [chromashift.qzz.io](https://chromashift.qzz.io/contacts) -->
 
 Please include:
 
