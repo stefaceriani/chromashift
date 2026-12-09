@@ -1,4 +1,4 @@
-// VERSION: 3.5.6
+// VERSION: DEV
 
 (function ChromaShift() {
   "use strict";
@@ -7,11 +7,6 @@
     setTimeout(ChromaShift, 300);
     return;
   }
-
-
-  // ===========================================================
-  // UTILITIES
-  // ===========================================================
 
   function hexToRgb(hex) {
     hex = hex.replace(/^#/, "");
@@ -93,11 +88,6 @@
     if (v.length === 3) v = v.split("").map(c => c + c).join("");
     return "#" + v.toLowerCase();
   }
-
-
-  // ===========================================================
-  // PRESETS
-  // ===========================================================
 
   const BUILTIN_PRESETS = {
     default: {
@@ -265,11 +255,6 @@
     const a = p(c1), b = p(c2);
     return "#" + a.map((v, i) => Math.round((v + b[i]) / 2).toString(16).padStart(2, "0")).join("");
   }
-
-
-  // ===========================================================
-  // STORAGE
-  // ===========================================================
 
   const KEY_COLORS         = "cs4_colors";
   const KEY_PRESET         = "cs4_preset";
@@ -451,11 +436,6 @@
     }
     return out;
   }
-
-
-  // ===========================================================
-  // CSS INJECTION
-  // ===========================================================
 
   let styleEl = document.getElementById("cs4-style");
   if (!styleEl) {
@@ -1057,10 +1037,6 @@ ${encCls("chip")}[aria-pressed="true"],${encCls("chip")}[aria-checked="true"],${
 
   const SBL_BODY_CLASS = "cs4-sbl-active";
 
-  // ===========================================================
-  // SIMPLE BEAUTIFUL LYRICS COMPATIBILITY
-  // ===========================================================
-
   function sblCheck() {
     if (document.querySelector(".lyrics-lyrics-container")) {
       document.body.classList.add(SBL_BODY_CLASS);
@@ -1267,11 +1243,6 @@ ${encCls("chip")}[aria-pressed="true"],${encCls("chip")}[aria-checked="true"],${
     });
   }
 
-
-  // ===========================================================
-  // FILTER BAR
-  // ===========================================================
-
   function filterSels() {
     return [
       "[data-testid='home-page'] [role='group']:has(" + encCls("chip") + ")",
@@ -1324,9 +1295,6 @@ ${encCls("chip")}[aria-pressed="true"],${encCls("chip")}[aria-checked="true"],${
     attachFilterScrollObserver();
   }
 
-  // ===========================================================
-  // HEADER WASH
-  // ===========================================================
   const WASH_STYLE_ID = "cs4-wash-style";
   const _washSheetsDone = new WeakSet();
   const _washSelectors = new Set();
@@ -1381,11 +1349,6 @@ ${encCls("chip")}[aria-pressed="true"],${encCls("chip")}[aria-checked="true"],${
 
 
   const SECTION_ID = "cs4-section";
-
-  // ===========================================================
-  // SCHEDULED THEME
-  // ===========================================================
-
   const KEY_SCHEDULE      = "cs4_schedule";
   const KEY_SCHEDULE_LAST = "cs4_schedule_last";
   const SCHEDULE_DEFAULTS = {
@@ -1407,10 +1370,6 @@ ${encCls("chip")}[aria-pressed="true"],${encCls("chip")}[aria-checked="true"],${
     const l = String(getLang() || "en").slice(0, 2).toLowerCase();
     return (SCHEDULE_TEXT[l] || SCHEDULE_TEXT.en)[k];
   }
-
-  // =========
-  // SHUFFLE PRESET GENERATOR
-  // =========
 
   const SHUFFLE_TEXT = {
     en: { title: "Random preset", done: "🎲 Random preset ready. To keep it, press Apply & Save." },
@@ -1582,10 +1541,6 @@ ${encCls("chip")}[aria-pressed="true"],${encCls("chip")}[aria-checked="true"],${
     if (section) renderUI(section);
   }
 
-  // ===========================================================
-  // UI
-  // ===========================================================
-
   function buildUI() {
     if (document.getElementById(SECTION_ID)) return;
 
@@ -1622,11 +1577,6 @@ ${encCls("chip")}[aria-pressed="true"],${encCls("chip")}[aria-checked="true"],${
 
   const CS_ICON_EXPORT = '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m17 8-5-5-5 5"/><path d="M12 3v12"/></svg>';
   const CS_ICON_IMPORT = '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m7 10 5 5 5-5"/><path d="M12 15V3"/></svg>';
-
-
-  // ===========================================================
-  // LANG
-  // ===========================================================
 
   const LANGUAGES = [
     { code: "en-GB", flag: "🇬🇧", name: "English (UK)" },
@@ -3028,11 +2978,6 @@ ${encCls("chip")}[aria-pressed="true"],${encCls("chip")}[aria-checked="true"],${
     });
   }
 
-
-  // ===========================================================
-  // NAVIGATION
-  // ===========================================================
-
   function tryMount() { if (!document.getElementById(SECTION_ID)) buildUI(); }
 
   let _navT; const navObserver = new MutationObserver(() => { if (document.getElementById(SECTION_ID)) return; clearTimeout(_navT); _navT = setTimeout(tryMount, 300); });
@@ -3042,12 +2987,7 @@ ${encCls("chip")}[aria-pressed="true"],${encCls("chip")}[aria-checked="true"],${
     Spicetify.Platform.History.listen(() => setTimeout(tryMount, 400));
   }
 
-
-  // ===========================================================
-  // AUTO-UPDATER
-  // ===========================================================
-
-  const CURRENT_VERSION  = "3.5.6";
+  const CURRENT_VERSION  = "D.5.8"; // ONLY FOR DEV
   const RELEASES_API     = "https://api.github.com/repos/stefaceriani/chromashift/releases/latest";
   const RELEASES_PAGE    = "https://github.com/stefaceriani/chromashift/releases";
   const UPDATE_INTERVAL  = 60 * 60 * 1000;
@@ -3135,11 +3075,6 @@ ${encCls("chip")}[aria-pressed="true"],${encCls("chip")}[aria-checked="true"],${
       showUpdateBadge(remoteVersion);
     } catch (_) {}
   }
-
-
-  // ===========================================================
-  // BOOT
-  // ===========================================================
 
   applyColors(loadColors());
   applySchedule(false);
